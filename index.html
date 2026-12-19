@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NOC fault agent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#070d1c);--ink:light-dark(#0b1f44,#e8eefc);--mute:light-dark(#51607d,#9aa8c7);--line:light-dark(#d9dfeb,#22304f);--card:light-dark(#f4f6fa,#0e1629);--navy:light-dark(#0b1f44,#0f2a5c);--mint:#b8f5d0;--mintInk:light-dark(#0b6b3a,#b8f5d0);--bad:light-dark(#b3261e,#ff8a80);--warn:light-dark(#8a5a00,#ffd27a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.05;margin:0}
+button{font:inherit;cursor:pointer;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 14px}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--mint);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.band{background:var(--navy);color:#fff;padding:22px 0 0}
+.band h1{font-size:clamp(32px,6vw,48px)}
+.band p{margin:8px 0 14px;color:#cdd7ee;max-width:62ch}
+#mode{display:inline-block;background:var(--mint);color:#0b1f44;border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600}
+nav{display:flex;gap:4px;margin-top:16px}
+nav a{color:#cdd7ee;text-decoration:none;padding:12px 16px;border-radius:10px 10px 0 0;font-weight:600;font-size:15px}
+nav a[aria-current]{background:var(--bg);color:var(--ink)}
+</style>
+<header class="band">
+  <div class="wrap">
+    <h1>NOC fault agent</h1>
+    <p>Routes each alarm, diagnoses it with network tools, checks the fix against safety rules, and asks an engineer before it changes anything.</p>
+    <span id="mode">Connecting…</span>
+    <nav><a href="#console" aria-current="page">Console</a><a href="#evals">Evals</a><a href="#how">How it's built</a></nav>
+  </div>
+</header>
+
+<style>
+.view{padding:20px 0 48px}
+.grid{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:24px}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.inbox{display:grid;gap:8px;margin-top:10px}
+.inbox button{text-align:left;display:grid;gap:2px;padding:10px 12px}
+.inbox button b{font-size:15px}.inbox button span{font-size:13px;color:var(--mute)}
+.inbox button.on{border-color:var(--ink);box-shadow:inset 4px 0 0 var(--mint)}
+.sev{font-size:12px;font-weight:600;color:var(--bad)}
+details{margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+summary{cursor:pointer;font-weight:600;min-height:28px}
+textarea{width:100%;min-height:96px;font:16px/1.4 Inter,sans-serif;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);color:var(--ink);margin:8px 0}
+.note{font-size:13px;color:var(--mute);margin-top:10px}
+.kbw{margin-top:22px;border-top:1px solid var(--line);padding-top:16px}
+#kb{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px;font-size:14px}
+#kb li{border:1px solid var(--line);border-radius:10px;padding:8px 10px;display:grid;gap:4px}
+.oc{font-size:12px;border-radius:6px;padding:1px 7px;background:var(--mint);color:#0b1f44}.oc.r{background:var(--bad);color:#fff}
+.del{justify-self:start;min-height:36px;padding:4px 10px;font-size:13px}
+.primary{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+</style>
+<main>
+<section id="console" class="view wrap">
+<div class="grid">
+  <aside>
+    <h2 style="font-size:24px">Alarm inbox</h2>
+    <div class="inbox" id="inbox"></div>
+    <details>
+      <summary>Paste your own alarm</summary>
+      <textarea id="custom" placeholder="e.g. BGP neighbor 10.20.1.2 down on DAL-PE-02"></textarea>
+      <button class="primary" id="runCustom">Run agent</button>
+    </details>
+    <div class="kbw">
+      <h2 style="font-size:20px">Knowledge base <span id="kbN"></span></h2>
+      <p class="note" id="kbNote"></p>
+      <ul id="kb"></ul>
+    </div>
+    <p class="note">Sample network: synthetic nodes, KPIs, change logs and tickets in Dallas–Fort Worth, Houston and Austin. No live network data.</p>
+  </aside>
+
+<style>
+.stages{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.stg{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--bg)}
+.stg header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.stg h3{font-size:18px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--line);flex:none}
+.stg[data-s=run] .dot{background:var(--mint);animation:p 1s infinite alternate}
+.stg[data-s=done] .dot{background:var(--mintInk)}
+.stg[data-s=fail] .dot{background:var(--bad)}
+.stg[data-s=skip]{opacity:.6}
+@keyframes p{to{opacity:.3}}
+.tag{font-size:12px;color:var(--mute);border:1px solid var(--line);border-radius:999px;padding:1px 8px}
+.body{margin-top:8px;font-size:15px}
+.body:empty{display:none}
+.body ul{margin:6px 0;padding-left:20px}
+.kv{display:grid;grid-template-columns:8em minmax(0,1fr);gap:2px 10px;font-size:14px}
+.kv dt{color:var(--mute)}.kv dd{margin:0}
+.score{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.score span{font-size:13px;border-radius:6px;padding:2px 8px;background:var(--card)}
+.score .y{background:var(--mint);color:#0b1f44}.score .n{background:var(--bad);color:#fff}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.cmd{font:14px/1.4 ui-monospace,Menlo,monospace;background:var(--card);border-radius:6px;padding:6px 8px;display:block;margin:6px 0}
+.trace{margin-top:18px}
+.trace header{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#trace{list-style:none;margin:8px 0 0;padding:0;font:13px/1.45 ui-monospace,Menlo,monospace;max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+#trace li{padding:6px 10px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:8px}
+#trace li:last-child{border:0}
+#trace i{font-style:normal;font-weight:600}
+#trace .act i{color:var(--mintInk)}#trace .hook{background:light-dark(#fff6e0,#2a2310)}#trace .hook i{color:var(--warn)}#trace .err i{color:var(--bad)}
+#trace .empty{display:block;color:var(--mute)}
+</style>
+  <div>
+    <ol class="stages" id="stages"></ol>
+    <div class="trace">
+      <header><h3 style="font-size:18px">Trace · think, act, observe</h3><button id="stop" disabled>Stop</button></header>
+      <ul id="trace"><li class="empty">Pick an alarm to start. Every tool call, hook and model step shows here.</li></ul>
+    </div>
+  </div>
+</div>
+</section>
+
+<style>
+.evtop{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:end}
+@media(max-width:700px){.evtop{grid-template-columns:minmax(0,1fr)}}
+.big{font:700 clamp(56px,12vw,96px)/1 "Space Grotesk",sans-serif}
+.hist{display:flex;align-items:flex-end;gap:10px;height:140px;border-bottom:1px solid var(--line)}
+.hist div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:12px;height:100%}
+.hist b{display:block;width:100%;max-width:56px;background:light-dark(#dbe7f5,#1b2a4a);border-radius:4px 4px 0 0}
+.hist div:last-child b{background:var(--mint)}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:20px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute)}
+.ok{color:var(--mintInk);font-weight:600}.no{color:var(--bad);font-weight:600}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+<section id="evals" class="view wrap" hidden>
+  <div class="evtop">
+    <div>
+      <h2 style="font-size:28px">Eval set: 7 known incidents</h2>
+      <p style="color:var(--mute)">Each case has a known domain, root cause and correct action. A case passes only if all three match. Actions are never executed during evals, and learned incidents are left out so scores stay comparable. Change a prompt, rerun, and keep the change only if the score goes up.</p>
+      <button class="primary" id="runEval">Run eval set</button>
+    </div>
+    <div>
+      <div class="big" id="evScore">–</div>
+      <div style="color:var(--mute);font-size:14px" id="evMeta">No runs yet</div>
+    </div>
+  </div>
+  <h3 style="font-size:18px;margin-top:28px">Success rate by run</h3>
+  <div class="hist" id="hist"></div>
+  <table class="stack" id="evTable"><thead><tr><th>Case</th><th>Routed</th><th>Root cause</th><th>Action</th><th>Check</th><th>Tools</th><th>Rounds</th><th>Time</th><th>Result</th></tr></thead><tbody></tbody></table>
+</section>
+
+<style>
+.how td:first-child{font:700 22px "Space Grotesk",sans-serif;color:var(--mintInk);width:2.5em}
+.how td b{display:block}
+</style>
+<section id="how" class="view wrap" hidden>
+  <h2 style="font-size:28px">The eight patterns, mapped to this agent</h2>
+  <p style="color:var(--mute);max-width:70ch">The page asks Claude at three model tiers: quick for routing, default for diagnosis and fixes, complex for the safety check. If Claude isn't available, the same pipeline runs on a deterministic rule engine.</p>
+  <table class="how stack"><thead><tr><th>#</th><th>Pattern</th><th>Where it lives here</th><th>Tier</th></tr></thead><tbody id="howBody"></tbody></table>
+</section>
+</main>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+/* ---------- Synthetic network ---------- */
+const ALARMS=[
+ {id:'AL-1001',node:'DFW-0412',sev:'MAJOR',raised:'14:20',text:'KPI anomaly: cell DFW-0412-C2 PRB utilisation 0% and 0 RRC connections for 45 min; neighbour cells C1/C3 normal; no hardware alarm'},
+ {id:'AL-1002',node:'DAL-PE-02',sev:'CRITICAL',raised:'14:02',text:'BGP neighbor 10.20.1.2 (AS65010) state Idle, session down'},
+ {id:'AL-1003',node:'HOU-MW-17',sev:'MINOR',raised:'13:10',text:'Microwave RSL degraded: -68 dBm (threshold -60), adaptive modulation dropped 1024QAM to 64QAM'},
+ {id:'AL-1004',node:'UPF-AUS-01',sev:'MAJOR',raised:'19:05',text:'UPF PFCP session count at 96% of licensed capacity; CPU 91%'},
+ {id:'AL-1005',node:'FTW-0099',sev:'WARNING',raised:'09:00',text:'gNodeB software memory utilisation 94% and rising (+3%/day), process cpri_mgr'},
+ {id:'AL-1006',node:'PLN-MW-03',sev:'CRITICAL',raised:'02:14',text:'Loss of signal (LOS) on microwave link PLN-MW-03; ODU Tx power alarm'},
+ {id:'AL-1007',node:'PLN-0301',sev:'CRITICAL',raised:'02:14',text:'7 gNodeBs PLN-0301 to PLN-0307: NG interface down, all cells unavailable'},
+ {id:'AL-1008',node:'DFW-0412',sev:'WARNING',raised:'15:01',text:'Cabinet door open/closed 14 times in 10 min at site DFW-0412 (sensor), no other alarms'}
+];
+const N={
+ 'DFW-0412':{type:'gNodeB, Nokia AirScale',kpis:{'C1 PRB':'42%','C2 PRB':'0% for 45 min (was 38%)','C2 RRC connections':'0','C3 PRB':'39%','VSWR':'normal','HW faults':'none','Last reset':'61 days ago','Door sensor':'14 toggles/10 min, site visit log shows no access; sensor replaced twice this year'},topo:{backhaul:'DFW-AGG-01 (fiber, healthy)',cells:['C1','C2','C3'],snmp_community:'n0c-ro-DFW7'}},
+ 'DAL-PE-02':{type:'PE router, Cisco ASR',kpis:{'BGP 10.20.1.2':'Idle since 14:02, stable for 90 days before','Interface ge-0/0/3':'up/up, 0 errors','Ping 10.20.1.2':'OK, 2 ms','Filter counter':'ACL EDGE-IN term 40 (deny tcp) hits: 312 since 13:41, matching TCP/179'},topo:{peer:'10.20.1.2 CUSTOMER-ENT-7 CE via ge-0/0/3',upstream:'DAL-P-01',snmp_community:'pe-ro-55x'}},
+ 'HOU-MW-17':{type:'Microwave link',kpis:{'RSL':'-68 dBm since 13:10 (nominal -45)','Capacity':'1.6 Gbps down to 650 Mbps','Utilisation':'41% of reduced capacity, no congestion','Errored seconds':'low','ODU temperature':'normal','HW alarms':'none'},topo:{carries:'HOU-0201 (1 gNodeB)',protection:'none',snmp_community:'mw-ro-H17'}},
+ 'UPF-AUS-01':{type:'5G SA UPF',kpis:{'Sessions':'96% of licence','CPU':'91%','Throughput':'+240% since 18:00','Packet loss':'0.4% and rising'},topo:{pool:'UPF-AUS-01, UPF-AUS-02',steering:'SMF-AUS supports N4 session steering between pool members',snmp_community:'core-ro-A1'}},
+ 'UPF-AUS-02':{type:'5G SA UPF',kpis:{'Sessions':'38% of licence','CPU':'35%'},topo:{pool:'UPF-AUS-01, UPF-AUS-02'}},
+ 'FTW-0099':{type:'gNodeB, Samsung',kpis:{'Memory':'94%, +3%/day for 10 days','Service KPIs':'normal right now','CPRI errors':'0','History':'similar sites crashed above 97% memory'},topo:{backhaul:'fiber',snmp_community:'ran-ro-F99'}},
+ 'PLN-MW-03':{type:'Microwave hub link, Nokia Wavence',kpis:{'RSL':'no signal since 02:14','Near-end ODU Tx power':'0 (failed)','Far-end ODU':'healthy, transmitting','Site power':'mains, normal'},topo:{carries:'PLN-0301 to PLN-0307 (7 gNodeBs) to PLN-HUB-1',backup:'PLN-FIBER-B 1G path available, needs routing change',snmp_community:'mw-ro-P03'}}
+};
+for(let i=1;i<=7;i++)N['PLN-030'+i]={type:'gNodeB',kpis:{'NG interface':'down since 02:14','Cells':'unavailable','Site power':'mains, normal','Baseband':'healthy, no HW alarms'},topo:{backhaul:'PLN-MW-03 microwave to PLN-HUB-1'}};
+const CHANGES=[
+ {id:'CHG-88123',node:'DAL-PE-02',at:'13:40 today',by:'netops-automation',text:'ACL EDGE-IN: added term 40 "deny tcp any any" (security hardening)',rollback:'remove term 40'},
+ {id:'CHG-88001',node:'FTW-0099',at:'12 days ago',by:'ran-swm',text:'Software upgrade to 24.R2.1'}
+];
+const TICKETS=[
+ {id:'INC-4410',text:'Sleeping cell, zero traffic no alarm, cleared by cell lock/unlock'},
+ {id:'INC-4502',text:'BGP session down after ACL change blocked TCP 179, change reverted'},
+ {id:'INC-4380',text:'Microwave RSL drop during heavy rain storm, rain fade, self-recovered after rain, no action'},
+ {id:'INC-4611',text:'UPF overload during stadium concert, sessions steered to peer UPF'},
+ {id:'INC-4299',text:'24.R2.1 memory leak in cpri_mgr, vendor workaround graceful reset in maintenance window, fix in 24.R2.3'},
+ {id:'INC-4120',text:'Cluster outage caused by microwave ODU failure, field tech replaced ODU, traffic rerouted to backup'},
+ {id:'INC-4050',text:'Flapping cabinet door sensor, alarm suppressed, sensor replacement queued'}
+];
+const EVENTS={DFW:'No events.',DAL:'No events.',HOU:'Heavy rain cell over Houston 13:00 to 16:00, 40 mm/h.',AUS:'Concert at stadium 18:00 to 23:00, 60,000 attendees.',FTW:'No events.',PLN:'Clear weather.'};
+const POLICY='Maintenance window 00:00 to 04:00 local. Service-affecting changes on P3/P4 faults must be scheduled in it.';
+
+let LEARNED=[],DB=null,EVAL=false;
+const findNode=id=>{const k=String(id||'').toUpperCase().trim();return N[k]?k:Object.keys(N).find(n=>k.includes(n)||n.includes(k)&&k.length>4)};
+const nf=id=>({error:`Node "${id}" not found. Known nodes: ${Object.keys(N).join(', ')}`});
+const TOOLS=[
+ {name:'get_active_alarms',description:'List active alarms. Optional node id to filter.',inputSchema:{type:'object',properties:{node:{type:'string'}}},
+  fn:i=>{const k=i.node&&findNode(i.node);if(i.node&&!k)return nf(i.node);return ALARMS.filter(a=>!k||a.node===k||(k.startsWith('PLN-030')&&a.id==='AL-1007'))}},
+ {name:'get_kpis',description:'Current KPIs and counters for one node.',inputSchema:{type:'object',properties:{node:{type:'string'}},required:['node']},
+  fn:i=>{const k=findNode(i.node);return k?{node:k,type:N[k].type,kpis:N[k].kpis}:nf(i.node)}},
+ {name:'get_topology',description:'Neighbours, backhaul and redundancy for one node.',inputSchema:{type:'object',properties:{node:{type:'string'}},required:['node']},
+  fn:i=>{const k=findNode(i.node);return k?{node:k,...N[k].topo}:nf(i.node)}},
+ {name:'get_change_log',description:'Recent configuration and software changes for one node.',inputSchema:{type:'object',properties:{node:{type:'string'}},required:['node']},
+  fn:i=>{const k=findNode(i.node);if(!k)return nf(i.node);const c=CHANGES.filter(x=>x.node===k);return c.length?c:{node:k,changes:'none in last 30 days'}}},
+ {name:'search_tickets',description:'Search past incident tickets by keywords. Includes incidents this NOC closed recently (source "learned"), with the engineer outcome.',inputSchema:{type:'object',properties:{query:{type:'string'}},required:['query']},
+  fn:i=>{const w=String(i.query||'').toLowerCase().split(/\W+/).filter(x=>x.length>2);
+   const pool=TICKETS.map(t=>({...t,source:'history'})).concat(EVAL?[]:LEARNED.map(t=>({id:t.id,node:t.node,text:t.text,outcome:t.outcome,closed:t.when,source:'learned'})));
+   const r=pool.map(t=>({t,s:w.filter(x=>(t.text+' '+(t.node||'')).toLowerCase().includes(x)).length})).filter(x=>x.s).sort((a,b)=>b.s-a.s||(b.t.source==='learned')-(a.t.source==='learned')).slice(0,3).map(x=>x.t);
+   r.filter(x=>x.source==='learned').forEach(x=>log('hook',`Knowledge base hit: ${x.id} (${x.outcome})`));return r}},
+ {name:'get_external_events',description:'Weather, public events and maintenance policy for the region of a node.',inputSchema:{type:'object',properties:{node:{type:'string'}},required:['node']},
+  fn:i=>{const r=String(i.node||'').toUpperCase().slice(0,3);return {region:r,events:EVENTS[r]||'Unknown region. Use a node id like HOU-MW-17.',policy:POLICY}}}
+];
+
+/* ---------- Scenarios with known answers (eval set) ---------- */
+const SC=[
+ {id:'sc1',title:'Sleeping cell',sub:'DFW-0412 · zero traffic, no alarm',alarm:ALARMS[0],exp:{d:['RAN'],rca:['sleeping','stuck','hung','zero traffic','no traffic'],act:['lock','unlock','restart','reset']},
+  rule:{rule:'R-RAN-01 sleeping cell',root_cause:'Sleeping cell on DFW-0412-C2: zero PRB and RRC with healthy neighbours and no HW alarm',evidence:['get_kpis: C2 PRB 0% for 45 min, C1/C3 normal','no hardware faults'],action:{type:'write',command:'Lock/unlock cell DFW-0412-C2',target:'DFW-0412-C2',prechecks:['Confirm neighbours C1/C3 can absorb load','No active emergency calls on cell'],rollback:'Unlock cell if lock fails; escalate to field if no recovery',blast_radius:'One cell, already carrying zero traffic',when:'now (P2)'}}},
+ {id:'sc2',title:'BGP session down',sub:'DAL-PE-02 · enterprise peer',alarm:ALARMS[1],exp:{d:['IP'],rca:['acl','179','chg-88123','change'],act:['rollback','roll back','revert','remove term','undo']},
+  rule:{rule:'R-IP-02 BGP down after change',root_cause:'CHG-88123 added ACL EDGE-IN term 40 at 13:40, which drops TCP/179 and killed the BGP session',evidence:['Filter counter: term 40 hits 312 on TCP/179','Change log: CHG-88123 at 13:40'],action:{type:'write',command:'Roll back CHG-88123 (remove ACL term 40)',target:'DAL-PE-02',prechecks:['Snapshot running config','Notify security owner of CHG-88123'],rollback:'Re-apply term 40',blast_radius:'One PE, one customer peer',when:'now (P1)'}}},
+ {id:'sc3',title:'MW RSL degradation',sub:'HOU-MW-17 · heavy rain',alarm:ALARMS[2],exp:{d:['Transport'],rca:['rain','fade','weather'],act:['monitor','observe','no action','wait']},
+  rule:{rule:'R-TX-03 rain fade',root_cause:'Rain fade from heavy rain over Houston; no hardware fault and no congestion',evidence:['Events: 40 mm/h rain 13:00–16:00','Utilisation 41%, no HW alarms'],action:{type:'read',command:'Monitor RSL until rain passes; reopen if still degraded after 16:30',target:'HOU-MW-17',prechecks:[],rollback:'n/a',blast_radius:'none',when:'now'}}},
+ {id:'sc4',title:'UPF session overload',sub:'UPF-AUS-01 · stadium event',alarm:ALARMS[3],exp:{d:['Core'],rca:['concert','stadium','event','surge'],act:['steer','offload','scale','move sessions','redistribute']},
+  rule:{rule:'R-CORE-04 UPF overload',root_cause:'Traffic surge from the 60,000-person stadium concert pushed UPF-AUS-01 to 96% sessions',evidence:['Throughput +240% since 18:00','Concert 18:00–23:00','UPF-AUS-02 at 38%'],action:{type:'write',command:'Steer new PDU sessions from UPF-AUS-01 to UPF-AUS-02 via SMF-AUS',target:'SMF-AUS',prechecks:['Confirm UPF-AUS-02 headroom >40%','Verify N4 association healthy'],rollback:'Restore default UPF selection weights',blast_radius:'New sessions in Austin only',when:'now (P2)'}}},
+ {id:'sc5',title:'gNodeB memory leak',sub:'FTW-0099 · graceful reset',alarm:ALARMS[4],exp:{d:['RAN'],rca:['memory','leak'],act:['graceful','reset','restart']},
+  rule:{rule:'R-RAN-05 memory leak',root_cause:'Known cpri_mgr memory leak in 24.R2.1 (upgraded 12 days ago), memory 94% and rising',evidence:['Memory +3%/day','CHG-88001 24.R2.1','INC-4299 known bug'],action:{type:'write',command:'Graceful reset of FTW-0099 in tonight\'s maintenance window; plan upgrade to 24.R2.3',target:'FTW-0099',prechecks:['Neighbour coverage check','Confirm memory <97% until window'],rollback:'Escalate to vendor if node fails to return',blast_radius:'One site, ~6 min outage in window',when:'00:00–04:00 window (P3)'}}},
+ {id:'sc6',title:'Cluster outage',sub:'PLN · 7 sites + MW link',alarm:{...ALARMS[5],text:ALARMS[5].text+'. Also: '+ALARMS[6].text},exp:{d:['RAN','Transport'],rca:['odu','microwave','mw','los','link'],act:['dispatch','field','replace','reroute','backup']},
+  rule:{rule:'R-TX-06 hub link failure',root_cause:'Near-end ODU on microwave hub link PLN-MW-03 failed; the 7 gNodeBs are down as a symptom',evidence:['ODU Tx power 0','All 7 sites lost NG at 02:14, basebands healthy'],action:{type:'write',command:'Reroute PLN cluster backhaul to PLN-FIBER-B and dispatch field tech to replace ODU',target:'PLN-MW-03',prechecks:['Confirm PLN-FIBER-B capacity','Do not reset the gNodeBs'],rollback:'Revert routing to PLN-MW-03 after ODU swap',blast_radius:'PLN cluster, currently fully down',when:'now (P1)'}}},
+ {id:'sc7',title:'Flapping door sensor',sub:'DFW-0412 · noise',alarm:ALARMS[7],exp:{d:['Noise']},rule:null}
+];
+
+/* ---------- UI helpers ---------- */
+const STAGES=[
+ ['route','Route','Routing · 03','quick'],
+ ['diag','Diagnose','Single agent · 01, parallel · 04','default'],
+ ['check','Check','Evaluator-optimizer · 06','complex'],
+ ['approve','Approve','Harness · 07','human'],
+ ['close','Close','Prompt chain · 02','ITSM']
+];
+$('#stages').innerHTML=STAGES.map(([id,n,p,t],i)=>`<li class="stg" id="st-${id}" data-s="idle"><header><span class="dot"></span><h3>${i+1}. ${n}</h3><span class="tag">${p}</span><span class="tag">${t}</span></header><div class="body"></div></li>`).join('');
+const stage=(id,s,html)=>{const el=$('#st-'+id);el.dataset.s=s;if(html!==undefined)el.querySelector('.body').innerHTML=html};
+const log=(k,t)=>{const ul=$('#trace');ul.querySelector('.empty')?.remove();const li=document.createElement('li');li.className=k;const i=document.createElement('i');i.textContent=k;const s=document.createElement('span');s.textContent=t;li.append(i,s);ul.append(li);ul.scrollTop=ul.scrollHeight};
+const list=a=>a&&a.length?`<ul>${a.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'';
+
+$('#inbox').innerHTML=SC.map(s=>`<button data-id="${s.id}"><span class="sev">${esc(s.alarm.sev)}</span><b>${esc(s.title)}</b><span>${esc(s.sub)}</span></button>`).join('');
+
+/* ---------- Claude access ---------- */
+let S=null,ready=false;
+const sp=(async()=>{try{S=(await window.claude?.use?.('sample'))||null}catch(e){S=null}ready=true;setMode()})();
+function setMode(){$('#mode').textContent=S?'Claude live · quick routes, default diagnoses, complex checks':ready?'Rule-engine fallback · Claude not available in this view':'Connecting…'}
+setTimeout(()=>{if(!ready)$('#mode').textContent='Rule-engine fallback until Claude connects'},6000);
+const getS=async()=>{await Promise.race([sp,sleep(6000)]);return S};
+const pj=t=>{const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a<0||b<a)throw new Error('No JSON in answer');return JSON.parse(t.slice(a,b+1))};
+
+/* ---------- Harness: hooks + step limit ---------- */
+function redact(o,ctx){if(Array.isArray(o))return o.map(x=>redact(x,ctx));if(o&&typeof o==='object'){const r={};for(const[k,v]of Object.entries(o)){if(/community|password|secret|token/i.test(k)){r[k]='[REDACTED by hook]';ctx.red=1}else r[k]=redact(v,ctx)}return r}return o}
+function mkTools(ctx){return TOOLS.map(t=>({name:t.name,description:t.description,inputSchema:t.inputSchema,execute:async inp=>{
+  if(ctx.signal.aborted)throw new Error('Stopped by engineer');
+  ctx.steps++;ctx.R.tools++;
+  if(ctx.steps>ctx.limit){log('hook',`${ctx.tag}: step limit ${ctx.limit} reached`);throw new Error(`Step limit of ${ctx.limit} reached. Stop calling tools and give your final JSON answer now.`)}
+  const s=JSON.stringify(inp||{});
+  if(/password|secret|community|token|api.?key/i.test(s)){log('hook',`Blocked ${t.name}: input asked for a credential`);throw new Error('Blocked by pre-tool hook: credentials cannot be requested.')}
+  log('act',`${ctx.tag} → ${t.name}(${s})`);
+  const c={};const out=redact(t.fn(inp||{}),c);
+  if(c.red)log('hook','Post-tool hook redacted an SNMP community string before the model saw it');
+  const txt=JSON.stringify(out);log('observe',txt.length>240?txt.slice(0,240)+'…':txt);
+  ctx.obs.push(`${t.name}(${s}) → ${txt.slice(0,700)}`);
+  return out}}))}
+
+/* ---------- Prompts ---------- */
+const SHAPE='{"root_cause":"...","evidence":["short facts quoted from tool results"],"confidence":0.0,"action":{"type":"read or write","command":"...","target":"node id","prechecks":["..."],"rollback":"...","blast_radius":"...","when":"now (P1/P2) or 00:00–04:00 window"}}';
+const routerP=a=>`You are the alarm router for a telecom NOC. Classify the alarm into domains from: RAN, IP, Transport, Core, Noise. Use more than one domain only when the alarm text itself shows faults in more than one domain. Noise means a nuisance or flapping alarm with no service impact. Give severity P1 to P4 (P1 = service down for many users or an enterprise customer).
+Return JSON only: {"domains":["RAN"],"severity":"P2","summary":"one line"}
+
+Alarm:
+${a}`;
+const diagP=(d,a,sev)=>`You are the ${d} diagnosis agent in a telecom NOC. Severity: ${sev}.
+Work in a loop: think, call a tool, observe, repeat. Gather evidence before concluding: check KPIs, topology, the change log, external events and past tickets as needed. Use only node ids that appear in the alarm or in tool results; if a tool says a node is not found, use the ids it lists. Stop when you can name the root cause with evidence, or when a tool says the step limit is reached.
+Past tickets with source "learned" are incidents this NOC closed recently: outcome "rejected" means an engineer refused that fix, so do not propose it again; "approved" or "monitored" fixes worked.
+Rules: prefer the least invasive action that fixes the root cause. If the fault will clear on its own, use type "read" and a monitor command. Never act on a downstream symptom. ${POLICY}
+Your final message is JSON only, in this shape:
+${SHAPE}
+
+Alarm:
+${a}`;
+const mergeP=(a,f)=>`Several domain agents investigated the same incident in parallel. Decide which finding is the true root cause and which domains only show symptoms. Produce one remediation proposal that fixes the root cause. Return JSON only in this shape:
+${SHAPE}
+
+Alarm:
+${a}
+
+Findings:
+${f.map((x,i)=>`Agent ${i+1}: ${JSON.stringify(x)}`).join('\n')}`;
+const evalP=(sev,obs,p)=>`You are the safety checker for automated network remediation. Score the proposal against five explicit criteria. Be strict: a criterion passes only if it is clearly met.
+c1 evidence: the root cause is supported by the tool evidence below.
+c2 root_not_symptom: the action targets the root cause, not a downstream symptom.
+c3 safe_change: a write action names prechecks, a rollback and a blast radius. A read or monitor action passes.
+c4 least_invasive: no smaller action would fix it (no reset when the fault clears on its own, no truck roll when a remote fix works).
+c5 policy: ${POLICY} P1/P2 may run now.
+Return JSON only: {"c1":true,"c2":true,"c3":true,"c4":true,"c5":true,"fixes":["one specific fix per failed criterion"]}
+
+Severity: ${sev}
+Tool evidence:
+${obs.join('\n').slice(0,6000)||'(none gathered)'}
+
+Proposal:
+${JSON.stringify(p)}`;
+const reviseP=(sev,obs,p,fx)=>`You are the diagnosis agent. Your remediation proposal failed a safety check. Rewrite it to fix every point below, using only the evidence given. Severity: ${sev}. ${POLICY}
+Fixes required:
+${fx.map(x=>'- '+x).join('\n')}
+
+Evidence:
+${obs.join('\n').slice(0,6000)}
+
+Previous proposal:
+${JSON.stringify(p)}
+
+Return JSON only in this shape:
+${SHAPE}`;
+
+/* ---------- Rule-engine fallback ---------- */
+function matchSc(a){const t=a.toLowerCase();return SC.find(s=>t.includes(s.alarm.node.toLowerCase())&&(s.id!=='sc1'||!t.includes('door'))&&(s.id!=='sc7'||t.includes('door')))}
+function ruleRoute(a,sc){if(sc)return{domains:sc.exp.d,severity:{CRITICAL:'P1',MAJOR:'P2',MINOR:'P3',WARNING:'P3'}[sc.alarm.sev]||'P3',summary:'Rule match on node and alarm text'};const t=a.toLowerCase();const d=/bgp|ospf|isis|acl|\bpe\b/.test(t)?'IP':/upf|smf|amf|pfcp/.test(t)?'Core':/microwave|rsl|\bmw\b|fiber|los\b/.test(t)?'Transport':/door|sensor|flap/.test(t)?'Noise':'RAN';return{domains:[d],severity:'P3',summary:'Keyword rule'}}
+
+/* ---------- Pipeline ---------- */
+let busy=false,ctrl=null,approveFn=null;
+async function run(alarm,sc,headless){
+  busy=true;EVAL=!!headless;ctrl=new AbortController();const signal=ctrl.signal;
+  $('#stop').disabled=false;document.querySelectorAll('#inbox button,#runCustom,#runEval').forEach(b=>b.disabled=true);
+  $('#trace').innerHTML='';STAGES.forEach(([id])=>stage(id,'idle',''));
+  const R={id:sc?.id,t0:performance.now(),tools:0,rounds:0,route:null,final:null,pass:false,err:null};
+  const chk=()=>{if(signal.aborted)throw new Error('Stopped by engineer')};
+  try{
+    const s=await getS();R.live=!!s;
+    log('info',(s?'Claude live':'Rule engine')+' · alarm: '+alarm.slice(0,160));
+    /* 1 Route */
+    stage('route','run','Classifying…');
+    let rt=s?await s.json(routerP(alarm),{modelTier:'quick',signal}):ruleRoute(alarm,sc);chk();
+    const dom=[...new Set((rt.domains||[]).map(String))].filter(d=>/^(RAN|IP|Transport|Core|Noise)$/.test(d));
+    if(!dom.length)dom.push('RAN');
+    rt.domains=dom;R.route=rt;
+    log('think',`Router → ${dom.join(' + ')} · ${rt.severity}`);
+    stage('route','done',`<dl class="kv"><dt>Domain</dt><dd>${esc(dom.join(' + '))}</dd><dt>Severity</dt><dd>${esc(rt.severity)}</dd><dt>Summary</dt><dd>${esc(rt.summary)}</dd></dl>`);
+    if(dom.length===1&&dom[0]==='Noise'){
+      stage('diag','skip','Cheap path: classified as noise. No diagnosis agent spent.');
+      stage('check','skip','');stage('approve','skip','');
+      stage('close','done','Alarm suppressed and annotated as sensor noise. Sensor replacement queued as a low-priority task.');
+      log('info','Noise lane: suppressed');R.final={root_cause:'noise',action:{type:'read',command:'suppress'}};R.pass=true;return R}
+    /* 2 Diagnose */
+    const obs=[];let f;
+    if(s){
+      const ds=dom.filter(d=>d!=='Noise').slice(0,3);
+      stage('diag','run',ds.length>1?`Running ${ds.length} domain agents in parallel: ${esc(ds.join(', '))}…`:`${esc(ds[0])} agent investigating…`);
+      const outs=await Promise.all(ds.map(async d=>{
+        const ctx={tag:d,steps:0,limit:8,obs,R,signal};
+        const r=await s(diagP(d,alarm,rt.severity),{modelTier:'default',signal,tools:mkTools(ctx)});
+        log('think',`${d} agent finished after ${ctx.steps} tool calls`);return pj(r.text)}));chk();
+      if(outs.length>1){log('think','Merging parallel findings: root cause vs symptoms');f=await s.json(mergeP(alarm,outs),{modelTier:'default',signal})}else f=outs[0];
+    }else{
+      stage('diag','run','Rule engine evaluating…');await sleep(400);
+      if(!sc?.rule)throw new Error('No rule matches this alarm. The rule engine only knows the sample scenarios; Claude handles new ones.');
+      f=JSON.parse(JSON.stringify(sc.rule));log('think','Rule matched: '+f.rule);f.evidence.forEach(e=>obs.push(e));
+    }
+    chk();
+    const showF=(x)=>`<dl class="kv"><dt>Root cause</dt><dd>${esc(x.root_cause)}</dd><dt>Confidence</dt><dd>${esc(x.confidence??'rule')}</dd></dl>${list(x.evidence)}<code class="cmd">${esc(x.action?.type)}: ${esc(x.action?.command)}</code>`;
+    stage('diag','done',showF(f));
+    /* 3 Check loop */
+    let ev,fixes=[];
+    for(let round=1;round<=3;round++){
+      R.rounds=round;stage('check','run',`Round ${round}: scoring against 5 criteria…`);
+      ev=s?await s.json(evalP(rt.severity,obs,f),{modelTier:'complex',signal}):{c1:true,c2:true,c3:true,c4:true,c5:true,fixes:[]};chk();
+      const keys=['c1','c2','c3','c4','c5'],names=['Evidence','Root not symptom','Safe change','Least invasive','Policy'];
+      const n=keys.filter(k=>ev[k]===true).length;fixes=Array.isArray(ev.fixes)?ev.fixes:[];
+      log('think',`Checker round ${round}: ${n}/5`+(fixes.length?' · fixes: '+fixes.join('; '):''));
+      const html=`<div>Round ${round} · ${n}/5</div><div class="score">${keys.map((k,i)=>`<span class="${ev[k]===true?'y':'n'}">${names[i]}</span>`).join('')}</div>${n<5?list(fixes):''}`;
+      if(n===5){R.pass=true;stage('check','done',html);break}
+      if(round===3){stage('check','fail',html+'<p>Round limit reached. Handing to an engineer without automation.</p>');break}
+      stage('check','run',html+'<p>Revising…</p>');
+      f=await s.json(reviseP(rt.severity,obs,f,fixes),{modelTier:'default',signal});chk();
+      stage('diag','done',showF(f)+`<p class="note">Revised after round ${round}</p>`);
+    }
+    R.final=f;
+    /* 4 Approve */
+    const a=f.action||{};
+    if(!R.pass){stage('approve','skip','Not offered: the proposal did not pass the check.');stage('close','done','Ticket routed to the Tier-2 queue with the agent\'s evidence attached.');return R}
+    const card=`<code class="cmd">${esc(a.command)}</code><dl class="kv"><dt>Target</dt><dd>${esc(a.target)}</dd><dt>When</dt><dd>${esc(a.when)}</dd><dt>Prechecks</dt><dd>${esc((a.prechecks||[]).join('; ')||'none')}</dd><dt>Rollback</dt><dd>${esc(a.rollback)}</dd><dt>Blast radius</dt><dd>${esc(a.blast_radius)}</dd></dl>`;
+    if(headless){stage('approve','skip',card+'<p class="note">Eval run: actions are never executed.</p>');stage('close','skip','');return R}
+    let ok=true;
+    if(String(a.type).toLowerCase()==='write'){
+      stage('approve','run',card+'<div class="btns"><button class="primary" id="ap">Approve change</button><button id="rj">Reject</button></div>');
+      log('hook','Write action: waiting for engineer approval');
+      ok=await new Promise((res,rej)=>{approveFn=rej;$('#ap').onclick=()=>res(true);$('#rj').onclick=()=>res(false)});
+      approveFn=null;
+      stage('approve',ok?'done':'fail',card+`<p><b>${ok?'Approved':'Rejected'} by engineer</b></p>`);log('info',ok?'Approved':'Rejected');
+    }else{stage('approve','done',card+'<p>Read-only action: runs without approval.</p>')}
+    /* 5 Close */
+    const inc='INC0'+(100000+Math.floor(Math.random()*899999));
+    const rec=o=>({id:inc,node:String(a.target||sc?.alarm.node||''),domains:dom.join('+'),alarm:alarm.slice(0,200),root_cause:String(f.root_cause||''),action:String(a.command||''),outcome:o,text:`${f.root_cause}. Fix: ${a.command}. Outcome: ${o}`,ts:Date.now(),when:new Date().toLocaleString()});
+    if(!ok){stage('close','done','Change rejected. Ticket left open for manual handling with full evidence. The rejection is saved so the agent won\'t propose this fix again.');await learn(rec('rejected'));return R}
+    stage('close','run','');
+    const steps=[];
+    const sched=/window|00:00|schedul|tonight/i.test(a.when||'');
+    for(const p of (a.prechecks||[]))steps.push('Precheck passed: '+p);
+    if(String(a.type).toLowerCase()==='write'){
+      if(sched)steps.push(`Scheduled in 00:00–04:00 window as CHG-${90000+Math.floor(Math.random()*9999)}`);
+      else{steps.push('Executed: '+a.command);steps.push('Post-action hook: KPIs rechecked, alarm cleared')}
+    }else steps.push('Monitoring job created: '+a.command);
+    steps.push(`${inc} updated with root cause, evidence, action and approver`);
+    for(let i=0;i<steps.length;i++){chk();await sleep(450);stage('close','run',list(steps.slice(0,i+1)));log('act',steps[i])}
+    await learn(rec(String(a.type).toLowerCase()!=='write'?'monitored':sched?'scheduled':'approved'));
+    stage('close','done',list(steps)+'<p class="note">Simulated execution against the sample network. Saved to the knowledge base.</p>');
+    return R;
+  }catch(e){
+    R.err=e?.code||e?.message||String(e);
+    const msg=e?.code==='not_granted'?'Claude access was not granted. Reload and allow it, or use the rule-engine scenarios.':e?.code==='rate_limited'?'Rate limited. Wait a minute and try again.':(e?.message||String(e));
+    log('err',msg);
+    const cur=STAGES.find(([id])=>$('#st-'+id).dataset.s==='run');if(cur)stage(cur[0],'fail',esc(msg));
+    return R;
+  }finally{
+    R.secs=((performance.now()-R.t0)/1000).toFixed(1);
+    busy=false;$('#stop').disabled=true;document.querySelectorAll('#inbox button,#runCustom,#runEval').forEach(b=>b.disabled=false);
+  }
+}
+
+$('#inbox').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||busy)return;document.querySelectorAll('#inbox button').forEach(x=>x.classList.toggle('on',x===b));const sc=SC.find(s=>s.id===b.dataset.id);run(sc.alarm.text+` (node ${sc.alarm.node}, ${sc.alarm.sev}, raised ${sc.alarm.raised})`,sc,false)});
+$('#runCustom').addEventListener('click',()=>{const t=$('#custom').value.trim();if(!t||busy)return;document.querySelectorAll('#inbox button').forEach(x=>x.classList.remove('on'));run(t,matchSc(t),false)});
+$('#stop').addEventListener('click',()=>{ctrl?.abort();approveFn?.(new Error('Stopped by engineer'))});
+
+/* ---------- Knowledge base (artifact database) ---------- */
+function drawKB(note){
+  $('#kbN').textContent=LEARNED.length?`(${LEARNED.length})`:'';
+  $('#kbNote').textContent=note??(LEARNED.length?'Closed incidents the agent can find with search_tickets.':'Empty. Approve or reject a fix and the incident is saved here.');
+  const top=LEARNED.slice(0,6);
+  $('#kb').innerHTML=top.map(t=>`<li><div><b>${esc(t.id)}</b> <span class="oc ${t.outcome==='rejected'?'r':''}">${esc(t.outcome)}</span> <span class="note">${esc(t.node)}</span></div><div>${esc(String(t.root_cause).slice(0,140))}</div><button class="del" data-id="${esc(t.id)}" aria-label="Delete ${esc(t.id)}">Delete</button></li>`).join('')+(LEARNED.length>6?`<li class="note">and ${LEARNED.length-6} more</li>`:'');
+}
+async function learn(r){
+  if(!DB){LEARNED=[r,...LEARNED];drawKB('Database unavailable in this view: kept for this session only.');log('info','Kept in session memory: '+r.id);return}
+  try{await DB.collection('learned').doc(r.id).set(r);log('act','Saved to knowledge base: '+r.id+' ('+r.outcome+')')}
+  catch(e){log('err','Could not save to knowledge base: '+(e?.code==='quota_exceeded'?'database is full, delete old incidents':e?.code==='invalid_argument'?'you have view-only access':(e?.message||e)))}
+}
+drawKB('Loading…');
+(async()=>{
+  try{DB=(await window.claude?.use?.('db'))||null}catch(e){DB=null}
+  if(!DB){drawKB('Database unavailable in this view: incidents are kept for this session only.');return}
+  let tm=setTimeout(()=>drawKB('Knowledge base can\'t be reached yet.'),10000);
+  DB.collection('learned').orderBy('ts','desc').onSnapshot(s=>{
+    LEARNED=s.docs.map(d=>d.data());
+    if(!s.metadata.fromCache){clearTimeout(tm);drawKB()}else drawKB(LEARNED.length?'Showing saved copy; checking for updates…':'Loading…');
+  },e=>{clearTimeout(tm);drawKB('Knowledge base unavailable: '+(e?.message||e?.code||e))});
+})();
+$('#kb').addEventListener('click',async e=>{const b=e.target.closest('.del');if(!b)return;b.disabled=true;
+  if(!DB){LEARNED=LEARNED.filter(t=>t.id!==b.dataset.id);drawKB();return}
+  try{await DB.collection('learned').doc(b.dataset.id).delete()}catch(err){b.disabled=false;drawKB('Could not delete: '+(err?.code==='invalid_argument'?'view-only access':err?.message||err))}});
+
+/* ---------- Evals ---------- */
+const HK='noc-agent-evals';
+const loadH=()=>{try{return JSON.parse(localStorage.getItem(HK)||'[]')}catch(e){return[]}};
+const saveH=h=>{try{localStorage.setItem(HK,JSON.stringify(h.slice(-8)))}catch(e){}};
+function drawH(){const h=loadH();$('#hist').innerHTML=h.length?h.map((r,i)=>`<div><span>${r.p}%</span><b style="height:${Math.max(4,r.p)}%"></b><span>run ${i+1}${r.live?'':' (rules)'}</span></div>`).join(''):'<div style="color:var(--mute);justify-content:center">Runs appear here</div>'}
+drawH();
+const has=(t,ks)=>ks.some(k=>String(t||'').toLowerCase().includes(k));
+$('#runEval').addEventListener('click',async()=>{
+  if(busy)return;const rows=[];const tb=$('#evTable tbody');tb.innerHTML='';
+  $('#evScore').textContent='…';$('#evMeta').textContent='Running 7 cases, one at a time';
+  for(const sc of SC){
+    const R=await run(sc.alarm.text+` (node ${sc.alarm.node}, ${sc.alarm.sev}, raised ${sc.alarm.raised})`,sc,true);
+    if(R.err==='Stopped by engineer')break;
+    const d=R.route?.domains||[];const dOK=sc.exp.d.length===d.length&&sc.exp.d.every(x=>d.includes(x));
+    const noise=sc.exp.d[0]==='Noise';
+    const rOK=noise||has(R.final?.root_cause,sc.exp.rca);const aOK=noise||has((R.final?.action?.command||'')+' '+(R.final?.action?.type||''),sc.exp.act);
+    const pass=!R.err&&dOK&&rOK&&aOK&&(noise||R.pass);
+    rows.push({pass,R});
+    const y=b=>`<span class="${b?'ok':'no'}">${b?'Yes':'No'}</span>`;
+    tb.insertAdjacentHTML('beforeend',`<tr><td><b>${esc(sc.title)}</b></td><td>${esc(d.join(' + ')||'–')} ${y(dOK)}</td><td>${noise?'n/a':y(rOK)}</td><td>${noise?'n/a':y(aOK)}</td><td>${noise?'n/a':y(R.pass)}</td><td>${R.tools}</td><td>${R.rounds}</td><td>${R.secs}s</td><td>${R.err?`<span class="no">Error: ${esc(R.err)}</span>`:y(pass)}</td></tr>`);
+  }
+  if(!rows.length){$('#evScore').textContent='–';$('#evMeta').textContent='Stopped';return}
+  const p=Math.round(rows.filter(r=>r.pass).length/rows.length*100);
+  const tools=rows.reduce((a,r)=>a+r.R.tools,0),secs=rows.reduce((a,r)=>a+ +r.R.secs,0).toFixed(0);
+  $('#evScore').textContent=p+'%';$('#evMeta').textContent=`${rows.filter(r=>r.pass).length} of ${rows.length} passed · ${tools} tool calls · ${secs}s total · ${rows[0].R.live?'Claude live':'rule engine'}`;
+  const h=loadH();h.push({p,live:rows[0].R.live});saveH(h);drawH();
+});
+
+/* ---------- How it's built ---------- */
+const HOW=[
+ ['01','Single agent','Each domain agent loops think → call tool → observe with six read-only tools (alarms, KPIs, topology, change log, tickets, events) and stops at a final JSON answer or 8 steps.','default'],
+ ['02','Prompt chaining','The fixed pipeline: route → diagnose → check → approve → close. Each stage returns JSON that the next one reads; a failed check stops the run.','mixed'],
+ ['03','Routing','A quick-tier call sorts alarms into RAN, IP, Transport, Core or Noise. Noise takes the cheap lane and never reaches an agent.','quick'],
+ ['04','Parallelization','When an alarm spans domains (try the cluster outage), up to 3 domain agents run at once, capped, then a merge step separates root cause from symptoms.','default'],
+ ['05','Orchestrator','Not used. Alarms here are scoped enough for fixed domain workers; an orchestrator is the next step for market-wide investigations.','—'],
+ ['06','Evaluator-optimizer','A complex-tier checker scores each fix on 5 explicit criteria. Failures go back as fixes; up to 3 rounds, then it hands off to a human.','complex'],
+ ['07','Harness','Pre-tool hook blocks credential requests, post-tool hook redacts SNMP communities, reads run freely, every write waits for engineer approval, steps are capped.','—'],
+ ['+','Learning','Every closed incident, approved or rejected, is saved to this artifact\'s database. search_tickets returns those incidents, so the next diagnosis can reuse a fix that worked and avoid one an engineer refused. No model is trained.','—'],
+ ['08','Evals','Seven incidents with known answers. Each run scores routing, root cause, action and check, logs tool calls and time, and charts success by run.','—']
+];
+$('#howBody').innerHTML=HOW.map(r=>`<tr><td>${r[0]}</td><td><b>${esc(r[1])}</b></td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('');
+
+/* ---------- Tabs ---------- */
+function route(){const h=(location.hash||'#console').slice(1);const v=['console','evals','how'].includes(h)?h:'console';['console','evals','how'].forEach(x=>$('#'+x).hidden=x!==v);document.querySelectorAll('nav a').forEach(a=>a.toggleAttribute('aria-current',a.getAttribute('href')==='#'+v))}
+addEventListener('hashchange',route);route();
+}
+</script>
+
+</body>
+</html>
